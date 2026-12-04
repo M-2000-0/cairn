@@ -1,0 +1,8 @@
+[package]
+name = "keep"
+version = "0.1.0"
+edition = "2021"
+description = "A crash-safe key-value store built on a checksummed write-ahead log"
+license = "MIT"
+
+[dependencies]
