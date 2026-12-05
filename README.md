@@ -1,5 +1,7 @@
 # keep
 
+[![CI](https://github.com/M-2000-0/keep/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M-2000-0/keep/actions/workflows/ci.yml)
+
 A crash-safe key-value store built on a checksummed write-ahead log, in ~400 lines of dependency-free Rust.
 
 **The failure it prevents:** a process that dies mid-write must never come back with a torn record, a silently lost acknowledged write, or an unreadable file. Most toy databases fail this; recovery here is defined as "the longest valid prefix," and that claim is tested against the log byte by byte.
@@ -42,4 +44,8 @@ The main test cuts the WAL at **every byte offset** and asserts that reopening s
 
 Single process, single writer, one file per store. No compression, no bloom filters, no replication. Those are the next commits, not this one.
 
-Status: working, tests passing.
+Status: passing — 6 tests on CI ([run history](https://github.com/M-2000-0/keep/actions)).
+
+---
+
+Part of a ten-repo systems portfolio — [M-2000-0](https://github.com/M-2000-0). MIT licensed.
