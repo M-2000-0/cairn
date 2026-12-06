@@ -1,4 +1,4 @@
-//! keep: a single-process, crash-safe key-value store.
+//! cairn: a single-process, crash-safe key-value store.
 //!
 //! Frame format (little-endian):
 //!
@@ -22,7 +22,7 @@ const HEADER: usize = 8;
 const OP_PUT: u8 = 1;
 const OP_DEL: u8 = 2;
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
-const SNAP_MAGIC: &[u8] = b"KEEP1\n";
+const SNAP_MAGIC: &[u8] = b"CAIRN1\n";
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;

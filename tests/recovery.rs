@@ -1,9 +1,9 @@
-use keep::Store;
+use cairn::Store;
 use std::fs;
 use std::path::PathBuf;
 
 fn tempdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("keep-{}-{}", name, std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cairn-{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

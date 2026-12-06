@@ -1,6 +1,6 @@
-# keep
+# cairn
 
-[![CI](https://github.com/M-2000-0/keep/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M-2000-0/keep/actions/workflows/ci.yml)
+[![CI](https://github.com/M-2000-0/cairn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M-2000-0/cairn/actions/workflows/ci.yml)
 
 Rust · ~300 lines of library code · no dependencies, no `unsafe`
 
@@ -31,7 +31,7 @@ u32 payload_len | u32 crc32(payload) | op | key_len | val_len | key | val
 ## Quickstart
 
 ```rust
-use keep::Store;
+use cairn::Store;
 
 fn main() -> std::io::Result<()> {
     let (mut db, report) = Store::open("data/")?;
@@ -54,7 +54,7 @@ The main test cuts the WAL at **every byte offset** and asserts that reopening s
 
 Single process, single writer, one file per store. No compression, no bloom filters, no replication. Those are the next commits, not this one.
 
-Status: passing — 6 tests on CI ([run history](https://github.com/M-2000-0/keep/actions)).
+Status: passing — 6 tests on CI ([run history](https://github.com/M-2000-0/cairn/actions)).
 
 ---
 
