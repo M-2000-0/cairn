@@ -91,6 +91,7 @@ impl Store {
 
         let mut wal = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(&wal_path)?;
@@ -178,6 +179,13 @@ impl Store {
     fn append(&mut self, op: u8, key: &[u8], value: &[u8]) -> io::Result<()> {
         if key.len() > u16::MAX as usize {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "key too long"));
+        }
+        // `replay` rejects any frame whose payload exceeds MAX_PAYLOAD as
+        // corrupt, so refusing it here keeps an acknowledged write from being
+        // silently dropped (and the whole log declared corrupt) on reopen.
+        // This also bounds the u32 length prefix written below.
+        if 7 + key.len() + value.len() > MAX_PAYLOAD {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "record too long"));
         }
         let mut payload = Vec::with_capacity(7 + key.len() + value.len());
         payload.push(op);

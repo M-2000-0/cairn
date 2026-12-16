@@ -2,33 +2,74 @@
 
 [![CI](https://github.com/M-2000-0/cairn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/M-2000-0/cairn/actions/workflows/ci.yml)
 
-Rust · ~300 lines of library code · no dependencies, no `unsafe`
+Rust · ~250 lines of library code · zero dependencies · no `unsafe`
 
-A crash-safe key-value store built on a checksummed write-ahead log.
+`cairn` is a small embedded key-value store that survives being killed at any
+instant. Every mutation reaches a checksummed write-ahead log before the call
+returns, and reopening a store that died mid-write hands back the longest prefix
+of writes that actually completed: no half-written record, and no value that was
+reported as saved but quietly vanished.
 
-**The failure it prevents:** a process that dies mid-write must never come back with a torn record, a silently lost acknowledged write, or an unreadable file. Most toy databases fail this; recovery here is defined as "the longest valid prefix," and that claim is tested against the log byte by byte.
+## How a write reaches disk
 
-## How it works
-
-Every mutation is appended as:
+Each mutation is one frame:
 
 ```
-u32 payload_len | u32 crc32(payload) | op | key_len | val_len | key | val
++-------------+----------------+------------------------------------------+
+| payload_len | crc32(payload) | payload                                   |
+| u32 (LE)    | u32 (LE)       | u8 op | u16 key_len | u32 val_len | k | v |
++-------------+----------------+------------------------------------------+
 ```
 
-- `put`/`delete` append a frame and `fsync` before returning (configurable).
-- Recovery replays frames until the first torn or corrupt one, then truncates the log there.
-- `snapshot()` writes the map to `snapshot.tmp`, fsyncs, swaps it in, then truncates the WAL. A crash between swap and truncation replays idempotent puts/deletes, so recovery converges either way.
+`op` is `1` for put and `2` for delete, and `payload_len` counts the payload
+only — the two leading words are the fixed 8-byte header. Everything is
+little-endian.
 
-## Design notes
+A put or delete is a single `write_all` of one frame followed by `sync_data`
+(the sync is on by default; `set_durable(false)` trades it away). A crash can
+therefore only ever find a frame fully present or partly present, so recovery
+walks frames from the start and stops at the first one it cannot trust.
 
-- **Torn and corrupt are different accidents.** A short body means the write never finished — normal after a crash — so recovery truncates and continues. A CRC mismatch or undecodable payload means bytes changed under us, so recovery stops there and reports `corrupt_frame`. The `OpenReport` tells the caller which happened, plus how many bytes were discarded.
-- **CRC32 is ten lines of inline code** instead of a crate. The point of the repository is that you can read every byte that decides what survives a crash; a dependency would hide the argument. Same reason there is no `unsafe` anywhere.
-- **The snapshot is written to a temp file, fsynced, then renamed.** After the rename but before the WAL truncation, replaying the old WAL is harmless because puts and deletes are idempotent against the snapshot state. Crash at any instant, and reopening converges.
-- **`BTreeMap`, not `HashMap`.** Snapshot output is byte-deterministic, so two stores built from the same operations produce identical files, and diffs mean something.
-- **Windows cannot rename over an existing file**, so `snapshot()` removes the old snapshot first; a crash in that window is covered by the temp-file check on open.
+## Picking apart the two failure modes
 
-## Quickstart
+The reason recovery stopped is worth knowing, so `Store::open` returns it in an
+`OpenReport`:
+
+- **Torn** — the header is there but the body is short. That is the ordinary
+  signature of a crash mid-write, so recovery drops the partial frame and keeps
+  the rest. `corrupt_frame` is `false`.
+- **Corrupt** — the length is nonsensical, the checksum fails, or the payload
+  will not decode. Bytes changed underneath the store, so recovery stops there
+  rather than guess. `corrupt_frame` is `true`.
+
+In both cases the file is trimmed back to the last good frame boundary and
+`truncated_bytes` reports how much was discarded. A frame whose payload would
+exceed `MAX_PAYLOAD` (64 MiB) is refused at the writer, so an oversized `put`
+fails loudly at the call site instead of poisoning the log on the next open.
+
+## Compaction
+
+`snapshot()` writes the map to `snapshot.tmp`, fsyncs it, renames it over
+`snapshot`, and only then truncates the log. The ordering is the whole trick: a
+crash after the rename but before the truncation merely replays WAL records that
+are idempotent puts and deletes against the snapshot, so reopening converges to
+one state either way. If the rename never happened, the complete temp file is
+adopted on the next open.
+
+The map is a `BTreeMap`, not a `HashMap`, so snapshot bytes are deterministic:
+two stores fed the same operations produce byte-identical files.
+
+## What it deliberately is not
+
+One process, one writer, one directory per store. No compression, no bloom
+filters, no replication, and no attempt to repair genuinely corrupted bytes —
+recovery preserves a prefix, it does not perform miracles. Because Windows
+cannot rename onto an existing file, the snapshot path removes the old file
+first; the temp-file check on open covers that window. CRC-32 is a few lines of
+inline code instead of a crate, on purpose: the entire point is that every byte
+deciding what survives a crash fits in one read.
+
+## Using it
 
 ```rust
 use cairn::Store;
@@ -42,20 +83,20 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-## Tests
+## Testing the durability claim
 
 ```sh
 cargo test
 ```
 
-The main test cuts the WAL at **every byte offset** and asserts that reopening succeeds, returns exactly the records that were fully written before the cut, and truncates the file to the last good frame boundary. A second test flips a payload byte and asserts recovery stops at the previous record. There is also a snapshot/compaction round-trip.
+Eight tests, no fixtures on disk. The heavy one writes a log and then reopens it
+truncated at *every* byte offset, checking the recovered map, the reported
+truncation length, and the final file size each time — the crash-safety promise
+swept across the whole file rather than a few hand-picked points. The rest
+flip a payload byte to force the corrupt path, round-trip a snapshot through
+compaction, push a value past the payload limit and require a clean error
+instead of data loss, and exercise zero-length keys and values.
 
-## Scope and non-goals
+## License
 
-Single process, single writer, one file per store. No compression, no bloom filters, no replication. Those are the next commits, not this one.
-
-Status: passing — 6 tests on CI ([run history](https://github.com/M-2000-0/cairn/actions)).
-
----
-
-Part of a ten-repo systems portfolio — [M-2000-0](https://github.com/M-2000-0). MIT licensed.
+MIT — see [LICENSE](LICENSE).

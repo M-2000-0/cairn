@@ -2,6 +2,8 @@ use cairn::Store;
 use std::fs;
 use std::path::PathBuf;
 
+type Entries = Vec<(Vec<u8>, Vec<u8>)>;
+
 fn tempdir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cairn-{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -12,7 +14,7 @@ fn tempdir(name: &str) -> PathBuf {
 /// Writes `n` puts and records the WAL length after each one, so tests can
 /// compute the exact expected state for any truncation offset without
 /// duplicating the frame encoder.
-fn build(name: &str, n: usize) -> (PathBuf, Vec<u64>, Vec<(Vec<u8>, Vec<u8>)>) {
+fn build(name: &str, n: usize) -> (PathBuf, Vec<u64>, Entries) {
     let dir = tempdir(name);
     let (mut store, _) = Store::open(&dir).unwrap();
     let mut ends = Vec::new();
@@ -149,6 +151,51 @@ fn snapshot_compacts_the_log_and_survives_reopen() {
     assert_eq!(report.records_replayed, 10);
     assert_eq!(store.get(b"k000"), Some(b"old".as_slice()));
     assert_eq!(store.get(b"k105"), Some(b"new".as_slice()));
+}
+
+/// A `put` whose frame would exceed the reader's payload limit must be
+/// rejected up front. If the writer accepts it, the frame is acknowledged,
+/// then `replay` sees `payload_len > MAX_PAYLOAD`, declares the log corrupt
+/// and truncates it — a silently discarded write, the exact failure the
+/// store exists to prevent.
+#[test]
+fn oversized_value_is_rejected_not_silently_lost() {
+    let dir = tempdir("oversize");
+    let (mut store, _) = Store::open(&dir).unwrap();
+    store.put(b"ok", b"1").unwrap();
+
+    let huge = vec![0u8; 64 * 1024 * 1024];
+    let err = store
+        .put(b"big", &huge)
+        .expect_err("a value past MAX_PAYLOAD must be rejected, not written");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(store.get(b"big"), None);
+    drop(store);
+
+    let (store, report) = Store::open(&dir).unwrap();
+    assert!(!report.corrupt_frame, "an earlier good write was reported corrupt");
+    assert_eq!(store.get(b"ok"), Some(b"1".as_slice()));
+    assert_eq!(store.get(b"big"), None);
+}
+
+/// Zero-length keys and values are legal on the wire and must survive both
+/// the WAL and a snapshot/compaction round-trip.
+#[test]
+fn empty_key_and_value_round_trip() {
+    let dir = tempdir("empty");
+    {
+        let (mut store, _) = Store::open(&dir).unwrap();
+        store.put(b"", b"empty-key").unwrap();
+        store.put(b"empty-value", b"").unwrap();
+        store.put(b"both", b"v").unwrap();
+        store.delete(b"both").unwrap();
+        store.snapshot().unwrap();
+    }
+    let (store, report) = Store::open(&dir).unwrap();
+    assert_eq!(report.snapshot_entries, 2);
+    assert_eq!(store.get(b""), Some(b"empty-key".as_slice()));
+    assert_eq!(store.get(b"empty-value"), Some(b"".as_slice()));
+    assert_eq!(store.get(b"both"), None);
 }
 
 #[test]
