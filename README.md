@@ -10,6 +10,14 @@ returns, and reopening a store that died mid-write hands back the longest prefix
 of writes that actually completed: no half-written record, and no value that was
 reported as saved but quietly vanished.
 
+## Scope (30-second read)
+
+| | |
+|---|---|
+| **Guarantees** | A mutation is reported as saved only after its frame is appended and `sync_data` completes (default durable mode). Recovery returns the longest valid frame prefix; torn tails are discarded, and checksum/decode failures stop replay at the last trusted boundary (`OpenReport` makes this explicit). |
+| **Assumes** | Single process, single writer, one store directory. Filesystem honors append ordering and atomic rename semantics as used by the snapshot protocol; durability depends on the underlying storage honoring fsync. |
+| **Non-goals** | No multi-process concurrency, replication, transactions, compression, bloom filters, or repair of genuinely corrupted bytes. CRC-32 detects accidental corruption/torn writes; it is not a cryptographic integrity guarantee. |
+
 ## How a write reaches disk
 
 Each mutation is one frame:
@@ -96,6 +104,8 @@ swept across the whole file rather than a few hand-picked points. The rest
 flip a payload byte to force the corrupt path, round-trip a snapshot through
 compaction, push a value past the payload limit and require a clean error
 instead of data loss, and exercise zero-length keys and values.
+
+Proof artifacts: [CI runs](https://github.com/M-2000-0/cairn/actions/workflows/ci.yml) · [tests](https://github.com/M-2000-0/cairn/tree/main/tests) · [src](https://github.com/M-2000-0/cairn/tree/main/src).
 
 ## License
 
